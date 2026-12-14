@@ -82,8 +82,8 @@ const SHORTCUTS: { label: string; keys: string }[] = [
 ];
 
 export const HelpModal: React.FC<{ onClose: () => void }> = ({ onClose }) => (
-  <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-    <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
+  <div className="fixed inset-0 h-[100dvh] z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+    <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90dvh]">
       <div className="flex items-center justify-between p-4 border-b bg-gray-50">
         <h2 className="text-lg font-bold text-gray-800 flex items-center gap-2">
           <HelpCircle size={24} className="text-blue-600" />
@@ -177,8 +177,8 @@ export const SettingsModal: React.FC<{
   onChangeView3DSettings: React.Dispatch<React.SetStateAction<View3DSettings>>;
   onClose: () => void;
 }> = ({ settings, onChangeSettings, view3DSettings, onChangeView3DSettings, onClose }) => (
-  <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-    <div className="bg-white rounded-xl shadow-2xl w-full max-w-4xl p-6 max-h-[90vh] overflow-y-auto flex flex-col">
+  <div className="fixed inset-0 h-[100dvh] z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+    <div className="bg-white rounded-xl shadow-2xl w-full max-w-4xl p-6 max-h-[90dvh] overflow-y-auto flex flex-col">
       <div className="flex items-center justify-between mb-6 border-b pb-4 flex-shrink-0">
         <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2">
           <Settings size={24} className="text-gray-600" />
@@ -358,7 +358,7 @@ export const ClearConfirmModal: React.FC<{
   onCancel: () => void;
   onConfirm: () => void;
 }> = ({ onCancel, onConfirm }) => (
-  <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+  <div className="fixed inset-0 h-[100dvh] z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
     <div className="bg-white rounded-xl shadow-2xl w-full max-w-sm overflow-hidden flex flex-col">
       <div className="flex items-center justify-between p-4 border-b bg-gray-50">
         <h2 className="text-base font-bold text-gray-800 flex items-center gap-2">

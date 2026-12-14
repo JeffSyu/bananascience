@@ -173,7 +173,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     const btnRect = btnEl.getBoundingClientRect();
     const barRect = barEl.getBoundingClientRect();
     const centerY = btnRect.top + btnRect.height / 2;
-    const clampedTop = Math.max(40, Math.min(window.innerHeight - 40, centerY));
+    const minTop = barRect.top + 36;
+    const maxTop = Math.max(minTop, barRect.bottom - 36);
+    const clampedTop = Math.max(minTop, Math.min(maxTop, centerY));
 
     setOpenFlyout({
       groupId,
