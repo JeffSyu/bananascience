@@ -928,7 +928,7 @@ const App: React.FC = () => {
   const headerIconClass = 'w-4 h-4 md:w-5 md:h-5';
 
   return (
-    <div className="flex flex-col h-screen w-full relative">
+    <div className="flex flex-col h-full w-full relative overflow-hidden pb-[env(safe-area-inset-bottom)]">
       {/* Header: z-50 to ensure dropdowns are above PropertiesPanel (z-40) */}
       <div className="h-10 md:h-14 bg-white border-b flex items-center px-2 md:px-4 shadow-sm z-50 justify-between flex-shrink-0 relative">
         <div className="flex items-center gap-2">
@@ -1105,7 +1105,7 @@ const App: React.FC = () => {
         />
       )}
 
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 min-h-0 overflow-hidden">
         {viewMode === '2d' && (
           <Toolbar
             activeTool={activeTool}
@@ -1122,7 +1122,7 @@ const App: React.FC = () => {
           />
         )}
 
-        <div className="relative flex-1 flex overflow-hidden">
+        <div className="relative flex-1 min-h-0 flex overflow-hidden">
           {viewMode === '2d' ? (
             <CircuitCanvas
               components={components}
