@@ -590,6 +590,66 @@ const App: React.FC = () => {
     [saveToHistory]
   );
 
+  const handleDuplicate = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      const curComps = componentsRef.current;
+      const curConns = connectionsRef.current;
+      const selectedComps = curComps.filter((c) => idSet.has(c.id));
+      if (selectedComps.length === 0) return;
+
+      const offset = GRID_SIZE * 2; // 40px right & down
+      const idMap = new Map<string, string>();
+      const duplicatedComps: Component[] = selectedComps.map((c) => {
+        const newId = generateId();
+        idMap.set(c.id, newId);
+        return {
+          ...c,
+          id: newId,
+          x: c.x + offset,
+          y: c.y + offset,
+          properties: { ...c.properties },
+        };
+      });
+
+      const parsePort = (pid: string) => {
+        const idx = pid.lastIndexOf('_p');
+        return idx === -1
+          ? { compId: pid, suffix: '' }
+          : { compId: pid.slice(0, idx), suffix: pid.slice(idx) };
+      };
+
+      // Only duplicate wires that are themselves selected AND whose both ends connect to selected components
+      const duplicatedConns: Connection[] = [];
+      curConns.forEach((conn) => {
+        if (!idSet.has(conn.id)) return;
+        const src = parsePort(conn.sourceId);
+        const tgt = parsePort(conn.targetId);
+        const newSrcCompId = idMap.get(src.compId);
+        const newTgtCompId = idMap.get(tgt.compId);
+        if (newSrcCompId && newTgtCompId) {
+          duplicatedConns.push({
+            id: generateId(),
+            sourceId: `${newSrcCompId}${src.suffix}`,
+            targetId: `${newTgtCompId}${tgt.suffix}`,
+          });
+        }
+      });
+
+      const nextComponents = [...curComps, ...duplicatedComps];
+      const nextConnections = [...curConns, ...duplicatedConns];
+      setComponents(nextComponents);
+      setConnections(nextConnections);
+      saveToHistory(nextComponents, nextConnections);
+      setSelectedIds([
+        ...duplicatedComps.map((c) => c.id),
+        ...duplicatedConns.map((c) => c.id),
+      ]);
+    },
+    [saveToHistory]
+  );
+
   const handleSelect = useCallback((ids: string[], additive = false) => {
     if (additive) {
       setSelectedIds((prev) => {
@@ -762,9 +822,32 @@ const App: React.FC = () => {
         handleDelete(selectedIds);
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         undo();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key.toLowerCase() === 'd' || e.code === 'KeyD')) {
+        if (viewMode === '2d') {
+          e.preventDefault();
+          handleDuplicate(selectedIds);
+        }
+        return;
+      }
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key.toLowerCase() === 'r' || e.code === 'KeyR')) {
+        if (viewMode === '2d') {
+          e.preventDefault();
+          const idSet = new Set(selectedIds);
+          const selectedCompIds = componentsRef.current
+            .filter((c) => idSet.has(c.id))
+            .map((c) => c.id);
+          if (selectedCompIds.length > 0) {
+            handleRotateComponent(selectedCompIds);
+          }
+        }
+        return;
       }
 
       if (viewMode === '2d' && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -797,7 +880,18 @@ const App: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleDelete, selectedIds, undo, viewMode, activeTool, showHelp, showSettings, showClearConfirm]);
+  }, [
+    handleDelete,
+    handleDuplicate,
+    handleRotateComponent,
+    selectedIds,
+    undo,
+    viewMode,
+    activeTool,
+    showHelp,
+    showSettings,
+    showClearConfirm,
+  ]);
 
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedComponentObjs = useMemo(
@@ -1099,6 +1193,7 @@ const App: React.FC = () => {
           onUpdate={handleUpdateComponent}
           onDelete={handleDelete}
           onRotate={handleRotateComponent}
+          onDuplicate={handleDuplicate}
           simulationResults={simulationResults}
           getPorts={getPorts}
           viewMode={viewMode}
