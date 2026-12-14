@@ -61,10 +61,12 @@ export const ToastBanner: React.FC<{
 };
 
 const SHORTCUTS: { label: string; keys: string }[] = [
-  { label: '選取 (移動)', keys: 'Space / Esc' },
-  { label: '接線 (連接)', keys: 'W' },
-  { label: '剪刀 (刪除)', keys: 'Shift+W' },
   { label: '復原', keys: 'Ctrl+Z' },
+  { label: '拷貝元件', keys: 'Ctrl+D' },
+  { label: '旋轉元件', keys: 'Alt+R' },
+  { label: '選取', keys: 'Space / Esc' },
+  { label: '接線', keys: 'W' },
+  { label: '剪刀', keys: 'Shift+W' },
   { label: '電池', keys: 'P' },
   { label: '交流電源', keys: 'Shift+P' },
   { label: '電阻', keys: 'R' },

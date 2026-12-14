@@ -2,6 +2,7 @@ import React, { useRef } from 'react';
 import { Component, Connection, ViewMode, Port, SimulationResult } from '../types';
 import {
   RotateCw,
+  Copy,
   Trash2,
   Layers,
   Battery,
@@ -75,6 +76,7 @@ interface PropertiesPanelProps {
   onUpdate: (idOrIds: string | string[], updates: Partial<Component['properties']>) => void;
   onDelete: (ids: string[]) => void;
   onRotate: (ids: string[]) => void;
+  onDuplicate: (ids: string[]) => void;
   viewMode: ViewMode;
   simulationResults: SimulationResult;
   getPorts: (c: Component) => Port[];
@@ -82,6 +84,47 @@ interface PropertiesPanelProps {
   onToggle: () => void;
   onInspectWaveform?: (componentId: string) => void;
 }
+
+const ComponentActionBar: React.FC<{
+  onRotate: () => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+  canRotate?: boolean;
+  canDuplicate?: boolean;
+  isMulti?: boolean;
+}> = ({ onRotate, onDuplicate, onDelete, canRotate = true, canDuplicate = true, isMulti = false }) => (
+  <div className="p-3 border-t bg-white flex-shrink-0 grid grid-cols-3 gap-2 shadow-[0_-1px_3px_rgba(0,0,0,0.05)]">
+    <button
+      type="button"
+      onClick={onRotate}
+      disabled={!canRotate}
+      className="h-9 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center border border-blue-100"
+      title={isMulti ? '整體旋轉 90° (Alt+R)' : '旋轉 90° (Alt+R)'}
+      aria-label={isMulti ? '整體旋轉' : '旋轉'}
+    >
+      <RotateCw size={16} />
+    </button>
+    <button
+      type="button"
+      onClick={onDuplicate}
+      disabled={!canDuplicate}
+      className="h-9 rounded bg-gray-100 text-gray-700 hover:bg-gray-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center border border-gray-200"
+      title="拷貝 (Ctrl+D)"
+      aria-label="拷貝"
+    >
+      <Copy size={16} />
+    </button>
+    <button
+      type="button"
+      onClick={onDelete}
+      className="h-9 rounded bg-red-50 text-red-600 hover:bg-red-100 transition-colors flex items-center justify-center border border-red-100"
+      title="刪除 (Delete)"
+      aria-label="刪除"
+    >
+      <Trash2 size={16} />
+    </button>
+  </div>
+);
 
 const getIconForType = (type: string) => {
   switch (type) {
@@ -412,6 +455,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   onUpdate,
   onDelete,
   onRotate,
+  onDuplicate,
   viewMode,
   simulationResults,
   getPorts,
@@ -501,23 +545,14 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </div>
 
           {viewMode === '2d' && (
-            <div className="p-4 border-t bg-white flex-shrink-0 flex flex-col gap-2 shadow-[0_-1px_3px_rgba(0,0,0,0.05)]">
-              <button
-                onClick={() => onRotate(selectedComponents.map((c) => c.id))}
-                className="w-full bg-blue-50 text-blue-700 px-3 py-2 rounded text-xs hover:bg-blue-100 transition-colors flex items-center justify-center gap-2 border border-blue-100 font-medium"
-                title="群組旋轉 90°"
-              >
-                <RotateCw size={14} />
-                整體旋轉
-              </button>
-              <button
-                onClick={() => onDelete(allIds)}
-                className="w-full bg-red-50 text-red-600 px-3 py-2 rounded text-xs hover:bg-red-100 transition-colors flex items-center justify-center gap-2 border border-red-100 font-medium"
-              >
-                <Trash2 size={14} />
-                刪除元件
-              </button>
-            </div>
+            <ComponentActionBar
+              onRotate={() => onRotate(selectedComponents.map((c) => c.id))}
+              onDuplicate={() => onDuplicate(allIds)}
+              onDelete={() => onDelete(allIds)}
+              canRotate={selectedComponents.length > 0}
+              canDuplicate={selectedComponents.length > 0}
+              isMulti
+            />
           )}
         </div>
       );
@@ -546,23 +581,11 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </div>
 
           {viewMode === '2d' && (
-            <div className="p-4 border-t bg-white flex-shrink-0 flex flex-col gap-2 shadow-[0_-1px_3px_rgba(0,0,0,0.05)]">
-              <button
-                onClick={() => onRotate([selectedComponent.id])}
-                className="w-full bg-blue-50 text-blue-700 px-3 py-2 rounded text-xs hover:bg-blue-100 transition-colors flex items-center justify-center gap-2 border border-blue-100 font-medium"
-                title="旋轉 90°"
-              >
-                <RotateCw size={14} />
-                旋轉
-              </button>
-              <button
-                onClick={() => onDelete([selectedComponent.id])}
-                className="w-full bg-red-50 text-red-600 px-3 py-2 rounded text-xs hover:bg-red-100 transition-colors flex items-center justify-center gap-2 border border-red-100 font-medium"
-              >
-                <Trash2 size={14} />
-                刪除元件
-              </button>
-            </div>
+            <ComponentActionBar
+              onRotate={() => onRotate([selectedComponent.id])}
+              onDuplicate={() => onDuplicate([selectedComponent.id])}
+              onDelete={() => onDelete([selectedComponent.id])}
+            />
           )}
         </div>
       );
