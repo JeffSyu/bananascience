@@ -3,9 +3,21 @@ import React, { useRef, useMemo, useState } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls, Text, Grid, PerspectiveCamera, Billboard } from '@react-three/drei';
 import * as THREE from 'three';
-import { Component, Connection, Port, ComponentType, GlobalSettings } from '../types';
-import { COLORS, SHORT_CIRCUIT_CURRENT, INITIAL_BATTERY_VOLTAGE, DEFAULT_AMMETER_RANGE, DEFAULT_VOLTMETER_RANGE } from '../constants';
-import { View3DSettings } from '../App';
+import { Component, Connection, Port, ComponentType, GlobalSettings, View3DSettings } from '../types';
+import {
+  COLORS,
+  COLOR_VOLTAGE_LOW,
+  COLOR_VOLTAGE_HIGH,
+  SHORT_CIRCUIT_CURRENT,
+  INITIAL_BATTERY_VOLTAGE,
+  INITIAL_CAPACITANCE,
+  INITIAL_INDUCTANCE,
+  INITIAL_AC_FREQUENCY,
+  INITIAL_AC_AMPLITUDE,
+  DEFAULT_AMMETER_RANGE,
+  DEFAULT_VOLTMETER_RANGE,
+  getComponentLabel,
+} from '../constants';
 
 // Define local component variables to fix JSX intrinsic element errors
 const Group = 'group' as any;
@@ -14,6 +26,7 @@ const InstancedMesh = 'instancedMesh' as any;
 const SphereGeometry = 'sphereGeometry' as any;
 const MeshBasicMaterial = 'meshBasicMaterial' as any;
 const TubeGeometry = 'tubeGeometry' as any;
+const TorusGeometry = 'torusGeometry' as any;
 const MeshStandardMaterial = 'meshStandardMaterial' as any;
 const CylinderGeometry = 'cylinderGeometry' as any;
 const BoxGeometry = 'boxGeometry' as any;
@@ -35,13 +48,13 @@ interface Circuit3DProps {
 const VOLTAGE_SCALE = 15; 
 const POSITION_SCALE = 0.5; 
 
-const getVoltageColor = (voltage: number, maxV: number) => {
-  const t = Math.max(0, Math.min(1, voltage / (maxV || 1)));
-  return new THREE.Color().lerpColors(
-    new THREE.Color(0x172554), 
-    new THREE.Color(0xf59e0b), 
-    t
-  );
+const getVoltageColor = (voltage: number, minV: number, maxV: number): string => {
+  const span = Math.max(0.1, maxV - minV);
+  const t = Math.max(0, Math.min(1, (voltage - minV) / span));
+  const r = Math.round(COLOR_VOLTAGE_LOW[0] + t * (COLOR_VOLTAGE_HIGH[0] - COLOR_VOLTAGE_LOW[0]));
+  const g = Math.round(COLOR_VOLTAGE_LOW[1] + t * (COLOR_VOLTAGE_HIGH[1] - COLOR_VOLTAGE_LOW[1]));
+  const b = Math.round(COLOR_VOLTAGE_LOW[2] + t * (COLOR_VOLTAGE_HIGH[2] - COLOR_VOLTAGE_LOW[2]));
+  return `rgb(${r}, ${g}, ${b})`;
 };
 
 interface CurrentParticlesProps {
@@ -52,47 +65,34 @@ interface CurrentParticlesProps {
   globalSpeed: number;
 }
 
-const CurrentParticles = ({ start, end, current, isElectronFlow, globalSpeed }: CurrentParticlesProps) => {
+const CurrentParticles = React.memo(({ start, end, current, isElectronFlow, globalSpeed }: CurrentParticlesProps) => {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
-  
+  const tmpPos = useMemo(() => new THREE.Vector3(), []);
+
   // FIXED DENSITY: Number of particles depends ONLY on distance (e.g., 1 particle every 4 units)
-  // This ensures that "more current = faster particles" creates the correct flux visually.
-  const distance = useMemo(() => start.distanceTo(end), [start, end]);
+  const distance = useMemo(() => Math.max(0.1, start.distanceTo(end)), [start, end]);
   const gap = 4; // Distance between particles
   const count = useMemo(() => Math.max(1, Math.floor(distance / gap)), [distance]);
 
   useFrame((state) => {
     if (!meshRef.current) return;
     const time = state.clock.getElapsedTime();
-    
-    // PHYSICS BASED SPEED:
-    // Speed = Current Magnitude * Global Setting * Multiplier
-    // We normalize by distance in the position calculation so 'speed' represents world units per second.
-    const speed = Math.abs(current) * globalSpeed * 8; // Multiplier 8 for visual feel
 
-    // Direction: 
-    // Current > 0 means start -> end.
-    // Conventional (Yellow): Flows start -> end.
-    // Electron (Blue): Flows end -> start (opposite).
+    const speed = Math.abs(current) * globalSpeed * 8;
     let direction = current > 0 ? 1 : -1;
     if (isElectronFlow) direction *= -1;
 
     for (let i = 0; i < count; i++) {
-      // Uniform distribution: i / count
-      // Movement: (time * speed) / distance -> converts world speed to 0..1 progress speed
       let t = ((time * speed / distance) + (i / count)) % 1;
-      
-      // If moving backwards relative to the vector definition
       if (direction < 0) t = 1 - t;
-      
-      const pos = new THREE.Vector3().lerpVectors(start, end, t);
-      dummy.position.copy(pos);
-      
-      // Scale: Electrons are smaller
+
+      tmpPos.lerpVectors(start, end, t);
+      dummy.position.copy(tmpPos);
+
       const scale = isElectronFlow ? 1.2 : 2.0;
-      dummy.scale.setScalar(scale); 
-      
+      dummy.scale.setScalar(scale);
+
       dummy.updateMatrix();
       meshRef.current.setMatrixAt(i, dummy.matrix);
     }
@@ -112,7 +112,7 @@ const CurrentParticles = ({ start, end, current, isElectronFlow, globalSpeed }: 
       />
     </InstancedMesh>
   );
-};
+});
 
 interface OptimizedComponentProps {
     type: ComponentType | 'wire';
@@ -122,6 +122,7 @@ interface OptimizedComponentProps {
     voltage1: number;
     voltage2: number;
     isShort: boolean;
+    minVoltage: number;
     maxVoltage: number;
     isOn?: boolean;
     label: string;
@@ -133,16 +134,16 @@ interface OptimizedComponentProps {
     voltmeterRange?: number;
 }
 
-const OptimizedComponent: React.FC<OptimizedComponentProps> = ({ 
-    type, start, end, current, voltage1, voltage2, isShort, maxVoltage, isOn, label, showCurrent, isElectronFlow, val, globalSpeed, ammeterRange, voltmeterRange 
+const OptimizedComponent: React.FC<OptimizedComponentProps> = React.memo(({ 
+    type, start, end, current, voltage1, voltage2, isShort, minVoltage, maxVoltage, isOn, label, showCurrent, isElectronFlow, val, globalSpeed, ammeterRange, voltmeterRange 
 }) => {
-    const { length, horizontalLength, center, rotation } = useMemo(() => {
+    const { length, horizontalLength, center, rotation, invertedRotation } = useMemo(() => {
         const dir = new THREE.Vector3().subVectors(end, start);
         const len = dir.length();
         const hLen = Math.sqrt(dir.x ** 2 + dir.z ** 2) || 0.1;
         const ctr = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
         const rot = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
-        return { length: len, horizontalLength: hLen, center: ctr, rotation: rot };
+        return { length: len, horizontalLength: hLen, center: ctr, rotation: rot, invertedRotation: rot.clone().invert() };
     }, [start, end]);
 
     // 水平旋轉矩陣 (開關用) - 讓 Local Z 軸從 start 指向 end
@@ -175,11 +176,11 @@ const OptimizedComponent: React.FC<OptimizedComponentProps> = ({
             {/* 電位柱 */}
             <Mesh position={[start.x, start.y / 2, start.z]}>
                 <CylinderGeometry args={[0.2, 0.2, Math.abs(start.y) || 0.1, 8]} />
-                <MeshStandardMaterial color={getVoltageColor(voltage1, maxVoltage)} opacity={0.4} transparent />
+                <MeshStandardMaterial color={getVoltageColor(voltage1, minVoltage, maxVoltage)} opacity={0.4} transparent />
             </Mesh>
             <Mesh position={[end.x, end.y / 2, end.z]}>
                 <CylinderGeometry args={[0.2, 0.2, Math.abs(end.y) || 0.1, 8]} />
-                <MeshStandardMaterial color={getVoltageColor(voltage2, maxVoltage)} opacity={0.4} transparent />
+                <MeshStandardMaterial color={getVoltageColor(voltage2, minVoltage, maxVoltage)} opacity={0.4} transparent />
             </Mesh>
 
             {/* 開關模型 */}
@@ -313,8 +314,124 @@ const OptimizedComponent: React.FC<OptimizedComponentProps> = ({
                         </Group>
                     )}
 
+                    {type === 'ac_source' && (() => {
+                        const vDiff = voltage1 - voltage2;
+                        const polarityColor = vDiff >= 0 ? '#f59e0b' : '#38bdf8';
+                        const pulseIntensity = Math.min(1.6, Math.abs(vDiff) / 6);
+                        return (
+                            <Group>
+                                {/* Cylindrical Generator Casing */}
+                                <Mesh>
+                                    <CylinderGeometry args={[8.2, 8.2, Math.max(12, length * 0.56), 24]} />
+                                    <MeshStandardMaterial color="#312e81" metalness={0.55} roughness={0.35} />
+                                </Mesh>
+                                {/* Violet Accent Band */}
+                                <Mesh>
+                                    <CylinderGeometry args={[8.45, 8.45, Math.max(7, length * 0.3), 24]} />
+                                    <MeshStandardMaterial color="#7c3aed" metalness={0.25} roughness={0.4} />
+                                </Mesh>
+                                {/* Live Phase Polarity Ring */}
+                                <Mesh rotation={[Math.PI / 2, 0, 0]}>
+                                    <TorusGeometry args={[8.65, 0.55, 10, 24]} />
+                                    <MeshStandardMaterial
+                                        color={polarityColor}
+                                        emissive={polarityColor}
+                                        emissiveIntensity={pulseIntensity}
+                                        roughness={0.25}
+                                    />
+                                </Mesh>
+                                {/* End Caps */}
+                                <Mesh position={[0, -Math.max(6, length * 0.28) - 0.8, 0]}>
+                                    <CylinderGeometry args={[7.2, 7.6, 1.6, 20]} />
+                                    <MeshStandardMaterial color="#cbd5e1" metalness={0.85} roughness={0.25} />
+                                </Mesh>
+                                <Mesh position={[0, Math.max(6, length * 0.28) + 0.8, 0]}>
+                                    <CylinderGeometry args={[7.6, 7.2, 1.6, 20]} />
+                                    <MeshStandardMaterial color="#475569" metalness={0.8} roughness={0.3} />
+                                </Mesh>
+                            </Group>
+                        );
+                    })()}
+
+                    {type === 'capacitor' && (() => {
+                        const vCap = Math.abs(voltage1 - voltage2);
+                        const glowIntensity = Math.min(1.5, vCap / 8);
+                        return (
+                            <Group>
+                                {/* Left Metallic Plate */}
+                                <Mesh position={[0, -2.4, 0]}>
+                                    <CylinderGeometry args={[9, 9, 1.4, 24]} />
+                                    <MeshStandardMaterial color="#0284c7" metalness={0.65} roughness={0.28} />
+                                </Mesh>
+                                {/* Right Metallic Plate */}
+                                <Mesh position={[0, 2.4, 0]}>
+                                    <CylinderGeometry args={[9, 9, 1.4, 24]} />
+                                    <MeshStandardMaterial color="#0284c7" metalness={0.65} roughness={0.28} />
+                                </Mesh>
+                                {/* Dielectric Spacer with Charge Glow */}
+                                <Mesh>
+                                    <CylinderGeometry args={[7.2, 7.2, 3.2, 24]} />
+                                    <MeshStandardMaterial
+                                        color="#bae6fd"
+                                        emissive="#38bdf8"
+                                        emissiveIntensity={glowIntensity}
+                                        transparent
+                                        opacity={0.75}
+                                        roughness={0.2}
+                                    />
+                                </Mesh>
+                                {/* Outer Insulating Collars */}
+                                <Mesh position={[0, -6.5, 0]}>
+                                    <CylinderGeometry args={[4.8, 5.4, 6.5, 16]} />
+                                    <MeshStandardMaterial color="#1e3a8a" roughness={0.45} metalness={0.3} />
+                                </Mesh>
+                                <Mesh position={[0, 6.5, 0]}>
+                                    <CylinderGeometry args={[5.4, 4.8, 6.5, 16]} />
+                                    <MeshStandardMaterial color="#1e3a8a" roughness={0.45} metalness={0.3} />
+                                </Mesh>
+                            </Group>
+                        );
+                    })()}
+
+                    {type === 'inductor' && (() => {
+                        const magIntensity = Math.min(1.4, Math.abs(current) * 0.8);
+                        const coilLen = Math.max(14, length * 0.56);
+                        const ringPositions = [-0.4, -0.2, 0, 0.2, 0.4];
+                        return (
+                            <Group>
+                                {/* Ferrite Cylindrical Core */}
+                                <Mesh>
+                                    <CylinderGeometry args={[3.2, 3.2, coilLen, 16]} />
+                                    <MeshStandardMaterial color="#1f2937" metalness={0.45} roughness={0.55} />
+                                </Mesh>
+                                {/* Ceramic Bobbin End Collars */}
+                                <Mesh position={[0, -coilLen * 0.52, 0]}>
+                                    <CylinderGeometry args={[6.4, 6.4, 1.6, 20]} />
+                                    <MeshStandardMaterial color="#475569" roughness={0.5} metalness={0.3} />
+                                </Mesh>
+                                <Mesh position={[0, coilLen * 0.52, 0]}>
+                                    <CylinderGeometry args={[6.4, 6.4, 1.6, 20]} />
+                                    <MeshStandardMaterial color="#475569" roughness={0.5} metalness={0.3} />
+                                </Mesh>
+                                {/* Multi-turn Copper Windings */}
+                                {ringPositions.map((frac) => (
+                                    <Mesh key={frac} position={[0, frac * coilLen, 0]} rotation={[Math.PI / 2, 0, 0]}>
+                                        <TorusGeometry args={[5.0, 1.35, 10, 20]} />
+                                        <MeshStandardMaterial
+                                            color="#d97706"
+                                            metalness={0.85}
+                                            roughness={0.25}
+                                            emissive="#f59e0b"
+                                            emissiveIntensity={magIntensity}
+                                        />
+                                    </Mesh>
+                                ))}
+                            </Group>
+                        );
+                    })()}
+
                     {type === 'bulb' && (
-                        <Group quaternion={rotation.clone().invert()}>
+                        <Group quaternion={invertedRotation}>
                             <Mesh>
                                 <CylinderGeometry args={[8, 8, 4, 16]} />
                                 <MeshStandardMaterial color="#475569" metalness={0.8} />
@@ -443,7 +560,7 @@ const OptimizedComponent: React.FC<OptimizedComponentProps> = ({
             {showCurrent && <CurrentParticles start={start} end={end} current={current} isElectronFlow={isElectronFlow} globalSpeed={globalSpeed} />}
         </Group>
     );
-};
+});
 
 const PotentialLabel = ({ position, voltage }: { position: THREE.Vector3, voltage: number }) => (
     <Billboard position={[position.x, position.y + 12, position.z]}>
@@ -466,57 +583,56 @@ interface SceneProps extends Circuit3DProps {
 }
 
 const Scene = ({ components, connections, nodeVoltages, componentCurrents, connectionCurrents, getPorts, isSimulating, viewSettings, showElectronFlow, settings }: SceneProps) => {
-    const { centerX, centerZ, maxVoltage } = useMemo(() => {
-        if (components.length === 0) return { centerX: 0, centerZ: 0, maxVoltage: 9 };
+    const { centerX, centerZ } = useMemo(() => {
+        if (components.length === 0) return { centerX: 0, centerZ: 0 };
         let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
         components.forEach(c => {
             minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x);
             minY = Math.min(minY, c.y); maxY = Math.max(maxY, c.y);
         });
-        const vVals = Object.values(nodeVoltages);
-        const maxV = vVals.length > 0 ? Math.max(...vVals) : INITIAL_BATTERY_VOLTAGE;
-        return { 
-            centerX: (minX + maxX) / 2 * POSITION_SCALE, 
+        return {
+            centerX: (minX + maxX) / 2 * POSITION_SCALE,
             centerZ: (minY + maxY) / 2 * POSITION_SCALE,
-            maxVoltage: maxV > 0 ? maxV : 9
         };
-    }, [components, nodeVoltages]);
+    }, [components]);
 
-    const getPortPos3D = (portId: string, comp: Component, offsetX: number, offsetY: number) => {
-        const v = isSimulating ? (nodeVoltages[portId] || 0) : 0;
-        return new THREE.Vector3((comp.x + offsetX) * POSITION_SCALE, v * VOLTAGE_SCALE, (comp.y + offsetY) * POSITION_SCALE);
-    };
+    const { minVoltage, maxVoltage } = useMemo(() => {
+        const vVals = Object.values(nodeVoltages).filter((v) => isFinite(v));
+        if (vVals.length === 0) return { minVoltage: 0, maxVoltage: INITIAL_BATTERY_VOLTAGE };
+        let minV = vVals[0];
+        let maxV = vVals[0];
+        for (let i = 1; i < vVals.length; i++) {
+            if (vVals[i] < minV) minV = vVals[i];
+            if (vVals[i] > maxV) maxV = vVals[i];
+        }
+        if (maxV - minV < 0.1) maxV = minV + 1;
+        return { minVoltage: minV, maxVoltage: maxV };
+    }, [nodeVoltages]);
+
+    const cameraPosition = useMemo<[number, number, number]>(() => [centerX, 450, centerZ + 500], [centerX, centerZ]);
+    const controlsTarget = useMemo<[number, number, number]>(() => [centerX, 20, centerZ], [centerX, centerZ]);
 
     const portPos3DMap = useMemo(() => {
         const map = new Map<string, THREE.Vector3>();
         components.forEach(comp => {
             const ports = getPorts(comp);
             ports.forEach(p => {
-                map.set(p.id, getPortPos3D(p.id, comp, p.offsetX, p.offsetY));
+                const v = isSimulating ? (nodeVoltages[p.id] || 0) : 0;
+                map.set(
+                    p.id,
+                    new THREE.Vector3((comp.x + p.offsetX) * POSITION_SCALE, v * VOLTAGE_SCALE, (comp.y + p.offsetY) * POSITION_SCALE)
+                );
             });
         });
         return map;
     }, [components, nodeVoltages, isSimulating, getPorts]);
 
-    const getTypeName = (type: string) => {
-        switch (type) {
-            case 'battery': return '電池';
-            case 'resistor': return '電阻';
-            case 'bulb': return '燈泡';
-            case 'switch': return '開關';
-            case 'voltmeter': return '伏特計';
-            case 'ammeter': return '安培計';
-            case 'connector': return '連接器';
-            default: return type;
-        }
-    };
-    
     const globalSpeed = settings?.animationSpeed || 1;
 
     return (
         <>
-            <PerspectiveCamera makeDefault position={[centerX, 450, centerZ + 500]} fov={45} />
-            <OrbitControls target={[centerX, 20, centerZ]} />
+            <PerspectiveCamera makeDefault position={cameraPosition} fov={45} />
+            <OrbitControls target={controlsTarget} />
             <AmbientLight intensity={2.2} />
             <DirectionalLight position={[200, 500, 150]} intensity={3.5} castShadow />
             
@@ -545,9 +661,10 @@ const Scene = ({ components, connections, nodeVoltages, componentCurrents, conne
                 if (comp.type === 'voltmeter') {
                     const v1 = nodeVoltages[ports[0].id] || 0;
                     const v2 = nodeVoltages[ports[1].id] || 0;
-                    parts.push(`${Math.abs(v1 - v2).toFixed(2)}V`);
+                    const rawV = v1 - v2;
+                    parts.push(`${(Math.abs(rawV) < 0.005 ? 0 : rawV).toFixed(2)}V`);
                 } else if (comp.type === 'ammeter') {
-                    parts.push(`${Math.abs(current).toFixed(2)}A`);
+                    parts.push(`${(Math.abs(current) < 0.005 ? 0 : current).toFixed(2)}A`);
                 } else {
                     if (viewSettings.showCurrents && comp.type !== 'connector') {
                         parts.push(`${Math.abs(current).toFixed(2)}A`);
@@ -561,6 +678,12 @@ const Scene = ({ components, connections, nodeVoltages, componentCurrents, conne
                             }
                         } else if (comp.type === 'battery') {
                             parts.push(`${comp.properties.voltage}V`);
+                        } else if (comp.type === 'capacitor') {
+                            parts.push(`${comp.properties.capacitance ?? INITIAL_CAPACITANCE}μF`);
+                        } else if (comp.type === 'inductor') {
+                            parts.push(`${comp.properties.inductance ?? INITIAL_INDUCTANCE}mH`);
+                        } else if (comp.type === 'ac_source') {
+                            parts.push(`${comp.properties.amplitude ?? INITIAL_AC_AMPLITUDE}V ${comp.properties.frequency ?? INITIAL_AC_FREQUENCY}Hz`);
                         }
                     }
                 }
@@ -569,11 +692,12 @@ const Scene = ({ components, connections, nodeVoltages, componentCurrents, conne
 
                 return (
                     <Group key={comp.id}>
-                        {ports.slice(0, -1).map((p, idx) => {
+                        {ports.slice(0, -1).map((_p, idx) => {
                             const p1 = ports[idx];
                             const p2 = ports[idx+1];
-                            const pos1 = portPos3DMap.get(p1.id) || getPortPos3D(p1.id, comp, p1.offsetX, p1.offsetY);
-                            const pos2 = portPos3DMap.get(p2.id) || getPortPos3D(p2.id, comp, p2.offsetX, p2.offsetY);
+                            const pos1 = portPos3DMap.get(p1.id);
+                            const pos2 = portPos3DMap.get(p2.id);
+                            if (!pos1 || !pos2) return null;
                             
                             // Special handling for connector current visualization
                             let segmentCurrent = current;
@@ -592,9 +716,10 @@ const Scene = ({ components, connections, nodeVoltages, componentCurrents, conne
                                         voltage1={isSimulating ? (nodeVoltages[p1.id] || 0) : 0} 
                                         voltage2={isSimulating ? (nodeVoltages[p2.id] || 0) : 0}
                                         isShort={isShort} 
-                                        maxVoltage={maxVoltage as number} 
+                                        minVoltage={minVoltage}
+                                        maxVoltage={maxVoltage} 
                                         isOn={comp.properties.isOn}
-                                        label={idx === 0 ? getTypeName(comp.type) : ""}
+                                        label={idx === 0 ? getComponentLabel(comp.type) : ""}
                                         showCurrent={viewSettings.showCurrents}
                                         isElectronFlow={showElectronFlow}
                                         val={idx === 0 ? valStr : ""}
@@ -630,7 +755,8 @@ const Scene = ({ components, connections, nodeVoltages, componentCurrents, conne
                         voltage1={isSimulating ? (nodeVoltages[conn.sourceId] || 0) : 0}
                         voltage2={isSimulating ? (nodeVoltages[conn.targetId] || 0) : 0}
                         isShort={Math.abs(current) > SHORT_CIRCUIT_CURRENT}
-                        maxVoltage={maxVoltage as number}
+                        minVoltage={minVoltage}
+                        maxVoltage={maxVoltage}
                         label=""
                         showCurrent={viewSettings.showCurrents}
                         isElectronFlow={showElectronFlow}
@@ -652,7 +778,7 @@ export const Circuit3D: React.FC<Circuit3DProps> = (props) => {
         </Canvas>
 
         {/* Electron Flow Toggle UI */}
-        <div className="absolute bottom-4 right-4 bg-white/90 p-3 rounded-xl backdrop-blur-md shadow-lg border border-slate-200 z-10">
+        <div className="absolute bottom-4 right-4 bg-white/95 p-3 rounded-xl shadow-lg border border-slate-200 z-10">
             <label className="flex items-center space-x-2 cursor-pointer select-none">
                 <div className="relative">
                     <input 
